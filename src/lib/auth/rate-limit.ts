@@ -13,8 +13,8 @@ export async function isAuthRateLimited(
   limit: number,
   windowSeconds: number,
 ): Promise<boolean> {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const ip = request.headers.get("x-real-ip") || forwarded?.split(",")[0]?.trim() || "unknown";
+  // Trust the platform-provided client IP header only; do not accept a client-spoofable forwarded chain.
+  const ip = request.headers.get("x-real-ip") || "unavailable";
   const values = [scope + ":ip:" + ip];
   if (identity) values.push(scope + ":identity:" + identity.toLowerCase());
   const keys = values.map((value) => createHash("sha256").update(value, "utf8").digest("hex"));
