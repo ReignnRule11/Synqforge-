@@ -1,49 +1,40 @@
 # Authentication and Verified Identity
 
-## Provider and session model
+## Public account access
 
-SynqForge uses Auth.js v5 with GitHub OAuth as its initial identity provider and JWT sessions. The GitHub provider account ID is mapped to a stable UUIDv5 identity in the verified Auth.js JWT callback. The session callback validates that subject and exposes it as `session.user.id`.
+SynqForge supports email/password accounts as the primary sign-in method. GitHub OAuth is optional and is registered only when both `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET` are configured.
 
-This mapping is an identity adapter, not a replacement for OAuth verification. Only use the identity mapper with the provider ID delivered by Auth.js callbacks.
+Public routes:
+- `/signup`: create an account with a name, email address, and password (12–128 characters).
+- `/signin`: sign in with email/password; GitHub is shown only when configured.
+- `/verify-email`: consume a single-use email-verification token.
+- `/forgot-password` and `/reset-password`: request and consume a single-use password-reset token.
+
+Passwords are stored as salted scrypt hashes; plaintext passwords are never persisted. Verification and reset tokens are random opaque values; only SHA-256 token digests are stored. Verification tokens expire after 24 hours and password-reset tokens after 30 minutes. Credentials sign-in is denied until the email address is verified.
 
 ## Required server configuration
 
-Set these values in the server environment; never commit real credentials:
+- `AUTH_SECRET`: high-entropy Auth.js secret.
+- `AUTH_URL`: canonical public application origin.
+- `DATABASE_URL`: PostgreSQL connection string for the restricted application runtime role.
+- `RESEND_API_KEY`: Resend API key for transactional verification and password-reset messages.
+- `AUTH_EMAIL_FROM`: sender address verified with the email delivery provider.
+- `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`: optional GitHub OAuth credentials.
 
-- `AUTH_SECRET`: high-entropy Auth.js secret; required in production.
-- `AUTH_GITHUB_ID`: GitHub OAuth application client ID.
-- `AUTH_GITHUB_SECRET`: GitHub OAuth application secret.
-- `AUTH_URL`: canonical application origin where required by the hosting environment.
-- `DATABASE_URL`: PostgreSQL connection string for the restricted application runtime login only.
+Email verification and password recovery are not operational until Resend and a verified sender are configured. Do not put secrets in source control or expose them to client-side code.
 
-Register the OAuth callback URL as `https://YOUR_HOST/api/auth/callback/github`. For local development use `http://localhost:3000/api/auth/callback/github`.
+For GitHub OAuth, register `https://YOUR_HOST/api/auth/callback/github` as the OAuth callback URL.
 
-Administrative credentials are for migrations and controlled maintenance only. They must not be exposed to application runtime code or configured as `DATABASE_URL`.
+## Database and identity model
+
+Migration `0005_email_password_accounts.sql` creates `user_accounts` and `account_tokens` and grants the restricted `synqforge_app` runtime role the required account-table privileges. Credentials sign-in uses the account UUID as the verified Auth.js session subject. GitHub OAuth retains its deterministic UUIDv5 provider identity mapping. Both identity types are validated before use by the authenticated database boundary.
+
+Workspace membership continues to use UUID user IDs. Each newly registered account can create its own workspace through the existing authenticated workspace bootstrap endpoint; no browser-supplied user ID or role is trusted.
 
 ## Session-to-database boundary
 
-The server-only `withCurrentUserTransaction` entry point calls Auth.js `auth()`, validates the session identity, obtains the restricted runtime pool, and invokes the transaction adapter. It accepts a database callback, not a caller-supplied user ID. The adapter sets RLS identity transaction-locally, commits or rolls back, and releases the client.
-
-The application runtime login must not own application tables and must not have `BYPASSRLS`. It uses the restricted `synqforge_app` role through `SET LOCAL ROLE`.
-
-## Implemented authenticated APIs
-
-- `GET /api/workspaces` and `POST /api/workspaces`: list workspaces and atomically bootstrap a workspace with the verified creator as owner.
-- `GET /api/projects?workspace_id=<uuid>` and `POST /api/projects`: list/create projects within an authorized workspace.
-- `GET /api/projects/:projectId`: retrieve an authorized project and lifecycle data.
-- `PATCH /api/projects/:projectId`: perform validated lifecycle transitions.
-- `GET /api/projects/:projectId/artifacts` and `POST /api/projects/:projectId/artifacts`: list and append immutable artifact versions.
-- `GET /api/projects/:projectId/generate-prd`: disclose configured provider/model to authenticated project members.
-- `POST /api/projects/:projectId/generate-prd`: generate a PRD only after explicit consent and editor authorization.
-
-The browser does not supply identity or role. PostgreSQL RLS remains authoritative for tenant isolation and write permissions. Viewers are read-only for project mutations and artifact generation.
+The server-only `withCurrentUserTransaction` entry point calls Auth.js `auth()`, validates the session identity, obtains the restricted runtime pool, and invokes the transaction adapter. PostgreSQL RLS remains authoritative for workspace and project access. The runtime database role must not own application tables or have `BYPASSRLS`.
 
 ## Live verification boundary
 
-Automated CI exercises identity mapping, session-to-database boundaries, authorization logic, and PostgreSQL RLS using deterministic tests. The PostgreSQL runtime suite composes the same current-user transaction factory used by the server-only Auth.js adapter with a deterministic verified-session fixture, then verifies transaction-local identity and RLS against a real PostgreSQL service. This validates the adapter-to-database wiring, but it does not execute a real Auth.js cookie/JWT verification or prove that a deployed GitHub OAuth exchange succeeds. Deployed OAuth and authenticated browser verification remain separate release gates. Follow [the PRD generation verification runbook](PRD_GENERATION_VERIFICATION.md) in a non-production environment with synthetic data before treating the external integration as live-verified.
-
-## Current limitations
-
-- GitHub is the initial identity provider; account linking and additional providers require explicit design.
-- Workspace invitations and membership/role administration are not exposed.
-- Live OAuth, live provider, and deployed browser end-to-end verification remain outstanding.
+Automated identity, transaction, and RLS tests cover deterministic fixtures. They do not prove live email delivery, real password sign-in, GitHub OAuth exchange, or deployed browser behavior. Those require environment configuration and end-to-end verification against the deployed application.
