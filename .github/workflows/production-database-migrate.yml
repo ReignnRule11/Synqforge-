@@ -1,0 +1,79 @@
+name: Production database migration
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production:
+        description: "Type APPLY to confirm production migrations"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synqforge-production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: ${{ inputs.confirm_production == 'APPLY' }}
+    runs-on: ubuntu-latest
+    environment: production-database
+    timeout-minutes: 15
+    steps:
+      - name: Validate required secrets
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          SYNQFORGE_RUNTIME_PASSWORD: ${{ secrets.SYNQFORGE_RUNTIME_PASSWORD }}
+        run: |
+          test -n "$MIGRATION_DATABASE_URL" || { echo "MIGRATION_DATABASE_URL secret is missing"; exit 1; }
+          test -n "$SYNQFORGE_RUNTIME_PASSWORD" || { echo "SYNQFORGE_RUNTIME_PASSWORD secret is missing"; exit 1; }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+
+      - name: Apply checksum-verified migrations
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+        run: npm run db:migrate
+
+      - name: Provision restricted application login
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          SYNQFORGE_RUNTIME_PASSWORD: ${{ secrets.SYNQFORGE_RUNTIME_PASSWORD }}
+        run: |
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -v runtime_password="$SYNQFORGE_RUNTIME_PASSWORD" <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'synqforge_runtime') THEN
+              CREATE ROLE synqforge_runtime LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            END IF;
+          END
+          $$;
+
+          SELECT format(
+            'ALTER ROLE synqforge_runtime WITH LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
+            :'runtime_password'
+          ) \gexec
+
+          GRANT CONNECT ON DATABASE synqforge TO synqforge_runtime;
+          GRANT synqforge_app TO synqforge_runtime;
+
+          SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
+          FROM pg_roles
+          WHERE rolname IN ('synqforge_app', 'synqforge_runtime')
+          ORDER BY rolname;
+          SQL
