@@ -31,11 +31,8 @@ const providers = [
       return { id: account.id, email: account.email, name: account.name };
     },
   }),
+  ...(process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET ? [GitHub] : []),
 ];
-
-if (process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET) {
-  providers.push(GitHub);
-}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   trustHost: true,
