@@ -66,7 +66,7 @@ jobs:
           $$;
 
           SELECT format(
-            'ALTER ROLE synqforge_runtime WITH LOGIN PASSWORD %L NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
+            'ALTER ROLE synqforge_runtime WITH PASSWORD %L',
             :'runtime_password'
           ) \gexec
 
