@@ -35,10 +35,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
-      - name: Install locked dependencies
-        run: npm ci
+      # The repository currently has no npm lockfile, so npm ci and setup-node caching
+      # cannot run. Install from package.json without generating a runner-only lockfile.
+      - name: Install dependencies
+        run: npm install --no-package-lock
 
       - name: Install PostgreSQL client
         run: |
@@ -69,7 +70,7 @@ jobs:
             :'runtime_password'
           ) \gexec
 
-          GRANT CONNECT ON DATABASE synqforge TO synqforge_runtime;
+          SELECT format('GRANT CONNECT ON DATABASE %I TO synqforge_runtime', current_database()) \gexec
           GRANT synqforge_app TO synqforge_runtime;
 
           SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
