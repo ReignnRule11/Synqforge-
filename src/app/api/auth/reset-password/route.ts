@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRuntimePool } from "@/lib/db/pool";
 import { hashOpaqueToken, hashPassword } from "@/lib/auth/password";
+import { isAuthRateLimited } from "@/lib/auth/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,9 @@ export async function POST(request: Request) {
   const password = record.password;
   if (typeof token !== "string" || token.length < 32 || token.length > 128 || typeof password !== "string" || password.length < 12 || password.length > 128) {
     return NextResponse.json({ error: "Use a valid reset link and a password of 12–128 characters." }, { status: 422 });
+  }
+  if (await isAuthRateLimited(request, "reset-password", hashOpaqueToken(token), 5, 900)) {
+    return NextResponse.json({ error: "Too many reset attempts. Try again later." }, { status: 429, headers: { "Retry-After": "900" } });
   }
   const passwordHash = await hashPassword(password);
   const client = await getRuntimePool().connect();
