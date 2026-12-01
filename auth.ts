@@ -4,6 +4,7 @@ import GitHub from "next-auth/providers/github";
 import { githubUserIdToUuid } from "./src/lib/auth/identity";
 import { requireVerifiedSessionIdentity } from "./src/lib/auth/session-identity";
 import { normalizeEmail, verifyPassword } from "./src/lib/auth/password";
+import { isAuthRateLimited } from "./src/lib/auth/rate-limit";
 import { getRuntimePool } from "./src/lib/db/pool";
 
 const providers = [
@@ -14,10 +15,11 @@ const providers = [
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
     },
-    async authorize(credentials) {
+    async authorize(credentials, request) {
       const email = normalizeEmail(credentials?.email);
       const password = credentials?.password;
       if (!email || typeof password !== "string" || password.length > 128) return null;
+      if (await isAuthRateLimited(request, "sign-in", email, 10, 900)) return null;
       const result = await getRuntimePool().query<{
         id: string; email: string; name: string; password_hash: string; email_verified_at: Date | null;
       }>(
@@ -41,11 +43,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: { signIn: "/signin" },
   callbacks: {
     async jwt({ token, user, account }) {
-      if (account?.provider === "github" && user?.id) {
-        token.sub = githubUserIdToUuid(user.id);
-      } else if (account?.provider === "credentials" && user?.id) {
-        token.sub = user.id;
-      }
+      if (account?.provider === "github" && user?.id) token.sub = githubUserIdToUuid(user.id);
+      else if (account?.provider === "credentials" && user?.id) token.sub = user.id;
       return token;
     },
     async session({ session, token }) {

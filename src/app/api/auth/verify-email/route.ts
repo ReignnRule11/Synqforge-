@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRuntimePool } from "@/lib/db/pool";
 import { hashOpaqueToken } from "@/lib/auth/password";
+import { isAuthRateLimited } from "@/lib/auth/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -10,6 +11,9 @@ export async function POST(request: Request) {
   const token = body && typeof body === "object" && "token" in body ? (body as { token?: unknown }).token : null;
   if (typeof token !== "string" || token.length < 32 || token.length > 128) {
     return NextResponse.json({ error: "This verification link is invalid or expired." }, { status: 400 });
+  }
+  if (await isAuthRateLimited(request, "verify-email", hashOpaqueToken(token), 10, 900)) {
+    return NextResponse.json({ error: "Too many verification attempts. Try again later." }, { status: 429, headers: { "Retry-After": "900" } });
   }
   const client = await getRuntimePool().connect();
   try {
